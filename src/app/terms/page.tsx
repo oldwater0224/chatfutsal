@@ -169,13 +169,7 @@ export default function TermsPage() {
         <Article id="withdrawal">
           <Numbered
             items={[
-              <>
-                회원은 언제든지{" "}
-                <a href="#contact" className={linkClass}>
-                  문의 이메일
-                </a>
-                로 탈퇴를 요청할 수 있으며, 운영자는 본인 확인 후 지체 없이 처리합니다.
-              </>,
+              "회원은 언제든지 마이페이지에서 탈퇴할 수 있습니다.",
               <>
                 탈퇴하면 개인정보는{" "}
                 <Link href="/privacy" className={`font-semibold ${linkClass}`}>
@@ -183,7 +177,7 @@ export default function TermsPage() {
                 </Link>
                 에 따라 파기합니다.
               </>,
-              "다른 이용자와 주고받은 채팅 메시지는 상대방의 대화 기록으로 남을 수 있습니다.",
+              "탈퇴하면 경기 전인 모집글은 삭제되고, 그 모집글에 받은 참가 신청도 함께 취소됩니다. 경기 전인 모집에 낸 참가 신청도 취소됩니다. 다른 이용자와 주고받은 채팅 메시지, 다른 이용자가 참가 신청한 지난 경기의 모집글, 경기가 끝났거나 거절·마감된 참가 신청은 '탈퇴한 사용자'로 표시되어 남습니다.",
             ]}
           />
         </Article>

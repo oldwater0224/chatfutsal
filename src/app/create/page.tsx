@@ -71,6 +71,10 @@ export default function CreateRecruitPage() {
       alert("구장을 지도에서 선택해 주세요");
       return;
     }
+    if(formData.date < getTodayString()){
+      alert("오늘 이전 날짜는 수정 할 수 없습니다.");
+      return;
+    }
     setIsSubmitting(true);
 
     try {
@@ -144,8 +148,14 @@ export default function CreateRecruitPage() {
                 type="date"
                 value={formData.date}
                 min={today}
-                onChange={(e) =>
-                  setFormData({ ...formData, date: e.target.value })
+                onChange={(e) =>{
+                  const value = e.target.value;
+                  if(value && value < today){
+                    alert("이전 날짜는 선택 불가능합니다");
+                    return;
+                    
+                  }
+                  setFormData({ ...formData, date:value })}
                 }
                 className={fieldInputClass}
               />

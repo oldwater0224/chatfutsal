@@ -11,9 +11,9 @@ import {
 import { Minus, Plus } from "lucide-react";
 import KakaoMapSearch from "@/src/components/KakaoMapSearch";
 import { useAuth } from "@/src/hooks/useAuth";
-import { createRecruitPost } from "@/src/lib/services";
+import { createRecruitPost, getScheduleError, RecruitPostError } from "@/src/lib/services";
 import { LEVEL_LABELS } from "@/src/types";
-import { getTodayString } from "@/src/lib/utils/dateUtils";
+import { getKstNow } from "@/src/lib/utils/dateUtils";
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -71,10 +71,14 @@ export default function CreateRecruitPage() {
       alert("구장을 지도에서 선택해 주세요");
       return;
     }
-    if(formData.date < getTodayString()){
-      alert("오늘 이전 날짜는 수정 할 수 없습니다.");
+
+    // 화면을 열어 둔 사이 시간이 지났을 수 있어 제출하는 순간의 시각으로 다시 판정한다
+    const submitError = getScheduleError(formData, null, new Date());
+    if (submitError) {
+      alert(submitError.message);
       return;
     }
+
     setIsSubmitting(true);
 
     try {
@@ -87,7 +91,11 @@ export default function CreateRecruitPage() {
       router.push("/");
     } catch (error) {
       console.error("게시글 등록 실패:", error);
-      alert("모집글을 올리지 못했어요. 다시 시도해 주세요");
+      alert(
+        error instanceof RecruitPostError
+          ? error.message
+          : "모집글을 올리지 못했어요. 다시 시도해 주세요",
+      );
     }
     setIsSubmitting(false);
   };
@@ -102,7 +110,9 @@ export default function CreateRecruitPage() {
 
   if (!user) return null;
 
-  const today = getTodayString();
+  // 렌더 시점 기준의 안내용이다. 실제 차단은 handleSubmit이 한다
+  const kstNow = getKstNow();
+  const scheduleError = getScheduleError(formData);
 
   return (
     <div className="min-h-screen bg-white">
@@ -110,7 +120,7 @@ export default function CreateRecruitPage() {
         title="용병 모집 글쓰기"
         backHref="/"
         right={
-          <button onClick={handleSubmit} disabled={isSubmitting} className={headerActionButtonClass}>
+          <button type="button" onClick={handleSubmit} disabled={isSubmitting} className={headerActionButtonClass}>
             {isSubmitting ? "등록 중" : "등록"}
           </button>
         }
@@ -138,42 +148,48 @@ export default function CreateRecruitPage() {
           </div>
 
           {/* 경기 날짜 & 시간 */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="date" className={fieldLabelClass}>
-                경기 날짜
-              </label>
-              <input
-                id="date"
-                type="date"
-                value={formData.date}
-                min={today}
-                onChange={(e) =>{
-                  const value = e.target.value;
-                  if(value && value < today){
-                    alert("이전 날짜는 선택 불가능합니다");
-                    return;
-                    
+          <div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="date" className={fieldLabelClass}>
+                  경기 날짜
+                </label>
+                <input
+                  id="date"
+                  type="date"
+                  value={formData.date}
+                  min={kstNow.date}
+                  onChange={(e) =>
+                    setFormData({ ...formData, date: e.target.value })
                   }
-                  setFormData({ ...formData, date:value })}
-                }
-                className={fieldInputClass}
-              />
+                  aria-invalid={scheduleError?.field === "date"}
+                  aria-describedby={scheduleError?.field === "date" ? "schedule-error" : undefined}
+                  className={fieldInputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="time" className={fieldLabelClass}>
+                  경기 시간
+                </label>
+                <input
+                  id="time"
+                  type="time"
+                  value={formData.time}
+                  min={formData.date === kstNow.date ? kstNow.time : undefined}
+                  onChange={(e) =>
+                    setFormData({ ...formData, time: e.target.value })
+                  }
+                  aria-invalid={scheduleError?.field === "time"}
+                  aria-describedby={scheduleError?.field === "time" ? "schedule-error" : undefined}
+                  className={fieldInputClass}
+                />
+              </div>
             </div>
-            <div>
-              <label htmlFor="time" className={fieldLabelClass}>
-                경기 시간
-              </label>
-              <input
-                id="time"
-                type="time"
-                value={formData.time}
-                onChange={(e) =>
-                  setFormData({ ...formData, time: e.target.value })
-                }
-                className={fieldInputClass}
-              />
-            </div>
+            {scheduleError && (
+              <p id="schedule-error" role="alert" className="mt-2 text-[13px] text-red-600">
+                {scheduleError.message}
+              </p>
+            )}
           </div>
 
           {/* 장소 */}

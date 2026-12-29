@@ -15,6 +15,7 @@ import { BatchOp, commitInChunks } from "./batchUtils";
 import { buildNotification } from "./notificationService";
 import { postApplicationsOfAuthor } from "./applicationService";
 import { requestPush } from "./pushService";
+import { assertScheduleNotPast, scheduleChanged } from "./recruitRules";
 import { nameForCopy } from "./userRules";
 
 // 게시글 생성
@@ -39,6 +40,7 @@ export async function createRecruitPost(
     needCount: number;
   },
 ): Promise<string> {
+  assertScheduleNotPast(postData.date, postData.time);
   const author = await getDoc(doc(db, "users", authorId));
   const docRef = await addDoc(collection(db, "recruitPosts"), {
     authorId,
@@ -51,13 +53,29 @@ export async function createRecruitPost(
   return docRef.id;
 }
 // 게시글 수정
+// 일정을 실제로 바꿀 때만 과거인지 검사한다. 수정 화면은 바꾸지 않은 date·time도 함께 보내므로
+// 현재 글과 비교해야 경기가 지난 글의 제목·내용 수정이 막히지 않는다.
+// 바뀌지 않은 일정은 쓰지 않는다. time 필드가 없는 예전 글에 ''를 쓰면 규칙이 일정 변경으로 보고 거부한다.
 export async function updateRecruitPost(
   postId: string,
   postData: Partial<RecruitPost>
 ): Promise<void> {
   const postRef = doc(db, 'recruitPosts', postId);
+  const changes = { ...postData };
+  if (postData.date !== undefined || postData.time !== undefined) {
+    const current = (await getDoc(postRef)).data() as RecruitPost | undefined;
+    if (scheduleChanged(current, postData)) {
+      assertScheduleNotPast(
+        postData.date ?? current?.date ?? "",
+        postData.time ?? current?.time ?? "",
+      );
+    } else {
+      delete changes.date;
+      delete changes.time;
+    }
+  }
   await updateDoc(postRef, {
-    ...postData,
+    ...changes,
     updatedAt: serverTimestamp(),
   });
 }

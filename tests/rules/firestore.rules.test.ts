@@ -27,6 +27,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { getKstNow } from '../../src/lib/utils/dateUtils';
 
 let env: RulesTestEnvironment;
 
@@ -341,6 +342,186 @@ describe('recruitPosts', () => {
     await assertSucceeds(
       updateDoc(doc(db(OTHER), 'recruitPosts/old'), { status: 'closed', updatedAt: serverTimestamp() }),
     );
+  });
+});
+
+// 에뮬레이터의 request.time은 고정할 수 없어 실제 시각 기준 상대값을 쓴다
+describe('recruitPosts 일정 (과거 차단)', () => {
+  const kstAt = (offsetMin: number) => getKstNow(new Date(Date.now() + offsetMin * 60_000));
+  const past = { date: '2020-01-01', time: '18:00' };
+
+  const create = (overrides: Record<string, unknown>) =>
+    setDoc(doc(collection(db(AUTHOR), 'recruitPosts')), { ...futurePost, ...overrides });
+  const update = (data: Record<string, unknown>, id = 'p1') =>
+    updateDoc(doc(db(AUTHOR), 'recruitPosts', id), data);
+
+  describe('작성', () => {
+    it('지난 날짜는 거부', async () => {
+      await assertFails(create(past));
+    });
+
+    it('2분 전은 거부', async () => {
+      await assertFails(create(kstAt(-2)));
+    });
+
+    it('5분 뒤와 먼 미래는 허용', async () => {
+      await assertSucceeds(create(kstAt(5)));
+      await assertSucceeds(create({}));
+    });
+
+    it.each([
+      ['time 24:00', { time: '24:00' }],
+      ['time 9:00', { time: '9:00' }],
+      ['time 10:60', { time: '10:60' }],
+      ['time 빈 값', { time: '' }],
+      ['time 숫자', { time: 1800 }],
+      ['date 2099-1-1', { date: '2099-1-1' }],
+      ['date 2099-13-01', { date: '2099-13-01' }],
+      ['date 빈 값', { date: '' }],
+      ['date 숫자', { date: 20990101 }],
+    ])('형식 오류는 거부: %s', async (_name, overrides) => {
+      await assertFails(create(overrides));
+    });
+
+    it.each(['date', 'time'])('%s 필드가 없으면 거부', async (field) => {
+      const post: Record<string, unknown> = { ...futurePost };
+      delete post[field];
+      await assertFails(setDoc(doc(db(AUTHOR), 'recruitPosts/p2'), post));
+    });
+
+    it.each(['2099-02-30', '2099-02-29', '2099-04-31'])('달력에 없는 날짜는 거부: %s', async (date) => {
+      await assertFails(create({ date }));
+    });
+
+    it.each(['2096-02-29', '2099-02-28', '2099-04-30', '2099-12-31'])('월말 날짜는 허용: %s', async (date) => {
+      await assertSucceeds(create({ date }));
+    });
+  });
+
+  // 경기가 지났지만 아직 open인 글
+  beforeEach(async () => {
+    await seed('recruitPosts/old', { ...futurePost, ...past });
+  });
+
+  describe('수정', () => {
+    it('미래 글을 과거로 옮길 수 없다', async () => {
+      await assertFails(update({ date: '2020-01-01' }));
+      await assertFails(update(kstAt(-2)));
+    });
+
+    it('미래 글을 5분 뒤로 옮길 수 있다', async () => {
+      await assertSucceeds(update(kstAt(5)));
+    });
+
+    it('date·time을 지우거나 잘못된 값으로 바꿀 수 없다', async () => {
+      await assertFails(update({ date: deleteField() }));
+      await assertFails(update({ time: deleteField() }));
+      await assertFails(update({ time: '' }));
+      await assertFails(update({ date: '2099-02-30' }));
+    });
+
+    it('지난 글도 일정을 그대로 두면 수정할 수 있다', async () => {
+      await assertSucceeds(update({ title: '수정' }, 'old'));
+      // 같은 date·time을 함께 써도 일정 변경이 아니다
+      await assertSucceeds(
+        update({ ...past, title: '수정2', needCount: 3, updatedAt: serverTimestamp() }, 'old'),
+      );
+      await assertSucceeds(update({ status: 'closed', acceptedCount: 1 }, 'old'));
+    });
+
+    it('지난 글의 시간만 바꿔 여전히 과거면 거부, 미래로 옮기면 허용', async () => {
+      await assertFails(update({ time: '19:00' }, 'old'));
+      await assertSucceeds(update({ date: '2099-01-01' }, 'old'));
+    });
+
+    it('time이 빈 예전 글도 다른 필드는 수정할 수 있다', async () => {
+      await seed('recruitPosts/legacy', { ...futurePost, time: '' });
+      await assertSucceeds(update({ title: '수정' }, 'legacy'));
+    });
+
+    it('time 필드가 없는 예전 글은 일정을 빼고 보내면 수정할 수 있다', async () => {
+      const legacy: Record<string, unknown> = { ...futurePost, date: past.date };
+      delete legacy.time;
+      await seed('recruitPosts/legacy', legacy);
+      await assertSucceeds(update({ title: '수정', updatedAt: serverTimestamp() }, 'legacy'));
+      // 빈 값을 새로 쓰는 것은 일정 변경이라 updateRecruitPost가 뺀다
+      await assertFails(update({ title: '수정2', time: '' }, 'legacy'));
+    });
+  });
+
+  describe('재오픈', () => {
+    const reopen = { status: 'open', updatedAt: serverTimestamp() };
+    // undefined인 필드는 문서에 넣지 않는다
+    const seedClosed = (overrides: Record<string, unknown>) =>
+      seed(
+        'recruitPosts/closed',
+        Object.fromEntries(
+          Object.entries({ ...futurePost, status: 'closed', ...overrides }).filter(([, v]) => v !== undefined),
+        ),
+      );
+
+    it('지난 글은 다시 열 수 없다', async () => {
+      await seedClosed(past);
+      await assertFails(update({ status: 'open' }, 'closed'));
+      await assertFails(update(reopen, 'closed'));
+    });
+
+    it('방금 시작한 글은 거부, 5분 뒤 글은 허용', async () => {
+      await seedClosed(kstAt(-2));
+      await assertFails(update(reopen, 'closed'));
+      await seedClosed(kstAt(5));
+      await assertSucceeds(update(reopen, 'closed'));
+    });
+
+    it('미래 글은 다시 열 수 있다', async () => {
+      await seedClosed({});
+      await assertSucceeds(update(reopen, 'closed'));
+    });
+
+    it.each([
+      ['빈 값', ''],
+      ['null', null],
+      ['필드 없음', undefined],
+    ])('time이 %s이면 그날 23:59로 본다', async (_name, time) => {
+      await seedClosed({ time });
+      await assertSucceeds(update(reopen, 'closed'));
+      await seedClosed({ date: past.date, time });
+      await assertFails(update(reopen, 'closed'));
+    });
+
+    it.each([
+      ['time 24:00', { time: '24:00' }],
+      ['time 9:00', { time: '9:00' }],
+      ['time 숫자', { time: 1800 }],
+      ['date 2099-02-30', { date: '2099-02-30' }],
+      ['date 빈 값', { date: '' }],
+      ['date 없음', { date: undefined }],
+    ])('형식이 깨진 일정은 거부: %s', async (_name, overrides) => {
+      await seedClosed(overrides);
+      await assertFails(update(reopen, 'closed'));
+    });
+
+    it('지난 글을 미래로 옮기면서 다시 열 수 있고, 과거로 옮기면 거부', async () => {
+      await seedClosed(past);
+      await assertFails(update({ ...reopen, time: '19:00' }, 'closed'));
+      await assertSucceeds(update({ ...reopen, date: '2099-01-01', time: '18:00' }, 'closed'));
+    });
+
+    it('status를 지웠다가 open으로 넣는 우회도 거부', async () => {
+      await seedClosed({ ...past, status: undefined });
+      await assertFails(update(reopen, 'closed'));
+    });
+
+    it('작성자가 아니면 미래 글도 다시 열 수 없다', async () => {
+      await seedClosed({});
+      await assertFails(updateDoc(doc(db(OTHER), 'recruitPosts/closed'), reopen));
+    });
+
+    it('상태가 바뀌지 않는 지난 글 수정은 허용', async () => {
+      await assertSucceeds(update({ title: '수정', status: 'open' }, 'old'));
+      await seedClosed(past);
+      await assertSucceeds(update({ title: '수정', status: 'closed' }, 'closed'));
+    });
   });
 });
 

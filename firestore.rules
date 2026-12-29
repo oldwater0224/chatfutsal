@@ -100,24 +100,64 @@ service cloud.firestore {
     match /recruitPosts/{postId} {
       // 경기 시작 시각(date "YYYY-MM-DD" + time "HH:MM", KST)이 지났는지
       function matchStarted(post) {
-        let d = post.date.split('-');
-        let t = post.time.split(':');
+        return startedAt(post.date, post.time);
+      }
+
+      function startedAt(date, time) {
+        let d = date.split('-');
+        let t = time.split(':');
         return request.time >= timestamp.date(int(d[0]), int(d[1]), int(d[2]))
           + duration.value(int(t[0]) * 60 + int(t[1]) - 9 * 60, 'm');
+      }
+
+      // 형식이 맞고 아직 시작 전인지 (같은 분이면 지난 것).
+      // startedAt의 split·int가 잘못된 값으로 실행되지 않게 형식을 먼저 검사한다
+      function notStarted(date, time) {
+        return date is string
+          && time is string
+          && date.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
+          && time.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
+          && !startedAt(date, time);
+      }
+
+      // 새로 저장할 수 있는 일정인지. 시간이 비어 있으면 거부한다
+      function schedulableNow(post) {
+        return notStarted(post.get('date', null), post.get('time', null));
+      }
+
+      // 다시 열 수 있는 일정인지. 시간이 없는 예전 글은 그날 23:59로 본다
+      // (클라이언트의 assertCanReopen → isMatchStartedKst와 같은 기준)
+      function reopenableNow(post) {
+        let time = post.get('time', '');
+        return notStarted(post.get('date', null), time == null || time == '' ? '23:59' : time);
+      }
+
+      function reopening() {
+        return resource.data.get('status', null) != 'open'
+          && request.resource.data.get('status', null) == 'open';
+      }
+
+      function scheduleChanged() {
+        return request.resource.data.diff(resource.data).affectedKeys().hasAny(['date', 'time']);
       }
 
       allow read: if signedIn();
 
       allow create: if isUser(request.resource.data.authorId)
         && request.resource.data.status == 'open'
-        && copiedNameOf(request.resource.data.get('authorName', null), request.auth.uid);
+        && copiedNameOf(request.resource.data.get('authorName', null), request.auth.uid)
+        && schedulableNow(request.resource.data);
 
       allow update: if
-        // 작성자: 자유롭게 수정 (작성자 변경은 불가, 작성자 이름은 바꿀 때만 현재 닉네임으로)
+        // 작성자: 자유롭게 수정 (작성자 변경은 불가, 작성자 이름은 바꿀 때만 현재 닉네임으로,
+        // 일정은 바꿀 때만 지금 이후로, 마감한 글은 저장 후 일정이 지나지 않았을 때만 다시 열 수 있다.
+        // 경기가 지난 글도 다른 필드는 수정할 수 있다)
         (isUser(resource.data.authorId)
           && request.resource.data.authorId == resource.data.authorId
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['authorName'])
-            || copiedNameOf(request.resource.data.get('authorName', null), request.auth.uid)))
+            || copiedNameOf(request.resource.data.get('authorName', null), request.auth.uid))
+          && (!scheduleChanged() || schedulableNow(request.resource.data))
+          && (!reopening() || reopenableNow(request.resource.data)))
         // 신청자: 모집 중인 글의 applicantIds에 자기 uid만 추가
         || (signedIn()
           && resource.data.status == 'open'

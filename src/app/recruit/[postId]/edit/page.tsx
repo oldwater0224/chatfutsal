@@ -11,13 +11,19 @@ import {
 import { Minus, Plus } from "lucide-react";
 import { useAuth } from "@/src/hooks/useAuth";
 import { db } from "@/src/lib/firebase";
-import { updateRecruitPost } from "@/src/lib/services";
+import {
+  getScheduleError,
+  omitUnchangedSchedule,
+  RecruitPostError,
+  scheduleChanged,
+  updateRecruitPost,
+} from "@/src/lib/services";
 import { LEVEL_LABELS, RecruitPost } from "@/src/types";
 import { doc, getDoc } from "firebase/firestore";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import KakaoMapSearch from "@/src/components/KakaoMapSearch";
-import { getTodayString } from "@/src/lib/utils/dateUtils";
+import { getKstNow } from "@/src/lib/utils/dateUtils";
 
 const LEVELS = Object.entries(LEVEL_LABELS).map(([value, label]) => ({ value: value as RecruitPost["level"], label }));
 
@@ -62,6 +68,9 @@ export default function EditRecruitPage() {
     needCount: 1,
   });
 
+  // 저장돼 있던 일정. 일정을 바꾸지 않은 수정은 지난 글이어도 허용한다
+  const [original, setOriginal] = useState<{ date: string; time: string } | null>(null);
+
   // 기존 데이터 불러오기
   useEffect(() => {
     const fetchPost = async () => {
@@ -79,6 +88,7 @@ export default function EditRecruitPage() {
             return;
           }
 
+          setOriginal({ date: data.date || "", time: data.time || "" });
           setFormData({
             title: data.title || "",
             content: data.content || "",
@@ -127,11 +137,13 @@ export default function EditRecruitPage() {
       alert("제목을 입력해 주세요");
       return;
     }
-    if (!formData.date) {
+    // 일정이 비어 있는 예전 글도 제목·내용은 고칠 수 있게, 일정을 바꿨을 때만 필수로 본다
+    const isScheduleChanged = scheduleChanged(original ?? undefined, formData);
+    if (isScheduleChanged && !formData.date) {
       alert("경기 날짜를 선택해 주세요");
       return;
     }
-    if (!formData.time) {
+    if (isScheduleChanged && !formData.time) {
       alert("경기 시간을 선택해 주세요");
       return;
     }
@@ -141,15 +153,26 @@ export default function EditRecruitPage() {
       return;
     }
 
+    // 화면을 열어 둔 사이 시간이 지났을 수 있어 제출하는 순간의 시각으로 다시 판정한다
+    const submitError = getScheduleError(formData, original, new Date());
+    if (submitError) {
+      alert(submitError.message);
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
-      await updateRecruitPost(postId, formData);
+      await updateRecruitPost(postId, omitUnchangedSchedule(formData, original));
       alert("모집글을 수정했어요");
       router.push(`/recruit/${postId}`);
     } catch (error) {
       console.error("게시글 수정 실패", error);
-      alert("모집글을 수정하지 못했어요");
+      alert(
+        error instanceof RecruitPostError
+          ? error.message
+          : "모집글을 수정하지 못했어요",
+      );
     }
     setIsSubmitting(false);
   };
@@ -164,13 +187,29 @@ export default function EditRecruitPage() {
   }
   if (!user) return null;
 
+  // 렌더 시점 기준의 안내용이다. 실제 차단은 handleSubmit이 한다
+  const kstNow = getKstNow();
+  const scheduleError = getScheduleError(formData, original);
+
+  // 이미 지난 글을 열어도 원래 값이 min보다 작아지지 않게 한다
+  const minDate =
+    original?.date && original.date < kstNow.date ? original.date : kstNow.date;
+  const isOriginalTimePast =
+    !!original?.time && original.date === kstNow.date && original.time < kstNow.time;
+  const minTime =
+    formData.date !== kstNow.date
+      ? undefined
+      : isOriginalTimePast
+        ? original.time
+        : kstNow.time;
+
   return (
     <div className="min-h-screen bg-white">
       <SubHeader
         title="모집글 수정"
         backHref={`/recruit/${postId}`}
         right={
-          <button onClick={handleSubmit} disabled={isSubmitting} className={headerActionButtonClass}>
+          <button type="button" onClick={handleSubmit} disabled={isSubmitting} className={headerActionButtonClass}>
             {isSubmitting ? "저장 중" : "완료"}
           </button>
         }
@@ -178,7 +217,7 @@ export default function EditRecruitPage() {
 
       {/* 폼 */}
       <main className="pt-14 pb-16 px-4 max-w-2xl mx-auto">
-        <form onSubmit={handleSubmit} className="space-y-8 pt-6">
+        <form noValidate onSubmit={handleSubmit} className="space-y-8 pt-6">
           {/* 제목 */}
           <div>
             <label htmlFor="title" className={fieldLabelClass}>
@@ -199,38 +238,50 @@ export default function EditRecruitPage() {
           </div>
 
           {/* 경기 날짜 & 시간 */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="date" className={fieldLabelClass}>
-                경기 날짜
-              </label>
-              <input
-                required
-                id="date"
-                type="date"
-                value={formData.date}
-                min={getTodayString()}
-                onChange={(e) =>
-                  setFormData({ ...formData, date: e.target.value })
-                }
-                className={fieldInputClass}
-              />
+          <div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="date" className={fieldLabelClass}>
+                  경기 날짜
+                </label>
+                <input
+                  required
+                  id="date"
+                  type="date"
+                  value={formData.date}
+                  min={minDate}
+                  onChange={(e) =>
+                    setFormData({ ...formData, date: e.target.value })
+                  }
+                  aria-invalid={scheduleError?.field === "date"}
+                  aria-describedby={scheduleError?.field === "date" ? "schedule-error" : undefined}
+                  className={fieldInputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="time" className={fieldLabelClass}>
+                  경기 시간
+                </label>
+                <input
+                  required
+                  id="time"
+                  type="time"
+                  value={formData.time}
+                  min={minTime}
+                  onChange={(e) =>
+                    setFormData({ ...formData, time: e.target.value })
+                  }
+                  aria-invalid={scheduleError?.field === "time"}
+                  aria-describedby={scheduleError?.field === "time" ? "schedule-error" : undefined}
+                  className={fieldInputClass}
+                />
+              </div>
             </div>
-            <div>
-              <label htmlFor="time" className={fieldLabelClass}>
-                경기 시간
-              </label>
-              <input
-                required
-                id="time"
-                type="time"
-                value={formData.time}
-                onChange={(e) =>
-                  setFormData({ ...formData, time: e.target.value })
-                }
-                className={fieldInputClass}
-              />
-            </div>
+            {scheduleError && (
+              <p id="schedule-error" role="alert" className="mt-2 text-[13px] text-red-600">
+                {scheduleError.message}
+              </p>
+            )}
           </div>
 
           {/* 구장 선택 (지도) */}

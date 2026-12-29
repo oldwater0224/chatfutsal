@@ -18,6 +18,7 @@ import {
   ScrollText,
   ShieldCheck,
   UserPen,
+  UserX,
   type LucideIcon,
 } from "lucide-react";
 import { avatarClass, focusRingInsetClass, spinnerClass } from "@/src/components/ui/styles";
@@ -205,11 +206,20 @@ export default function MyPage() {
                   onClick={handleLogout}
                   disabled={isLoggingOut}
                   aria-busy={isLoggingOut}
-                  className={`-mx-4 w-[calc(100%+2rem)] px-4 py-4 flex items-center gap-3 text-left enabled:hover:bg-gray-50 enabled:cursor-pointer transition-colors ${focusRingInsetClass}`}
+                  className={`-mx-4 w-[calc(100%+2rem)] px-4 py-4 flex items-center gap-3 border-b border-gray-100 text-left enabled:hover:bg-gray-50 enabled:cursor-pointer transition-colors ${focusRingInsetClass}`}
                 >
                   <LogOut className="w-5 h-5 text-gray-500" aria-hidden="true" />
                   <span className="text-[15px] text-gray-900">{isLoggingOut ? "로그아웃 중…" : "로그아웃"}</span>
                 </button>
+                {/* 실수로 누르지 않게 빨간색 대신 흐린 글자로 둔다. 이름은 처리방침 11절 문구와 같게 유지한다 */}
+                <Link
+                  href="/mypage/withdraw"
+                  className={`-mx-4 px-4 py-4 flex items-center gap-3 hover:bg-gray-50 transition-colors ${focusRingInsetClass}`}
+                >
+                  <UserX className="w-5 h-5 text-gray-500" aria-hidden="true" />
+                  <span className="flex-1 text-[15px] text-gray-500">회원 탈퇴</span>
+                  <ChevronRight className="w-4 h-4 text-gray-400" aria-hidden="true" />
+                </Link>
               </section>
             </>
           )}

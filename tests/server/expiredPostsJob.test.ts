@@ -114,4 +114,17 @@ describe('closeExpiredPosts', () => {
       expect(notis.size).toBe(1);
     });
   });
+
+  it('탈퇴자 대체 ID로 남은 대기 신청은 마감하되 알림은 만들지 않는다', async () => {
+    await withAdmin(async (f) => {
+      await setDoc(doc(f, 'recruitPosts/p1'), { ...basePost, applicantIds: ['bob', 'withdrawn_x'] });
+      await setDoc(doc(f, 'applications/a2'), { postId: 'p1', applicantId: 'withdrawn_x', status: 'pending' });
+    });
+
+    expect(await closeExpiredPosts(now)).toMatchObject({ closedPosts: 1, closedApplications: 1 });
+    await withAdmin(async (f) => {
+      expect((await getDoc(doc(f, 'applications/a2'))).data()!.status).toBe('closed');
+      expect((await getDocs(collection(f, 'notifications'))).size).toBe(0);
+    });
+  });
 });

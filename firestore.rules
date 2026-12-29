@@ -16,6 +16,23 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
 
+    // 탈퇴 도중이거나 탈퇴 전에 로그인한 세션이면 거부한다. 남은 ID 토큰(최대 1시간)으로
+    // 원래 uid의 문서가 다시 생기는 것을 막는다 (docs/features/회원탈퇴.md 7-3).
+    // 완료 뒤 같은 카카오 계정으로 새로 로그인한 세션은 허용한다.
+    // auth_time은 초 단위다. 양쪽을 밀리초로 비교하면 완료 시각과 같은 초의 로그인도 거부된다
+    // (Timestamp.seconds()는 epoch 초가 아니라 0~59의 초 부분이라 쓰지 않는다)
+    function notWithdrawing() {
+      let path = /databases/$(database)/documents/accountDeletions/$(request.auth.uid);
+      return !exists(path)
+        || (get(path).data.get('completedAt', null) != null
+          && request.auth.token.auth_time * 1000 > get(path).data.completedAt.toMillis());
+    }
+
+    // 탈퇴한 사용자의 대체 ID (src/lib/services/userRules.ts의 WITHDRAWN_UID_PREFIX)
+    function isWithdrawnId(uid) {
+      return uid.matches('withdrawn_.*');
+    }
+
     // 배열 필드에서 이번 쓰기로 추가/제거된 값
     function addedTo(field) {
       return request.resource.data.get(field, []).toSet()
@@ -30,13 +47,16 @@ service cloud.firestore {
     // ===== 닉네임 =====
     // 클라이언트 검사(src/lib/services/userRules.ts)와 같은 규칙. size()는 UTF-16 코드 단위라
     // 클라이언트의 12자(코드 포인트)는 최대 24단위가 된다. ZWJ(이모지 조합)는 허용한다.
-    // 금지 문자: C0 제어문자·DEL, 보이지 않는 문자(U+200B, U+2060, U+FEFF), 방향 제어(U+202A-202E, U+2066-2069)
+    // 금지 문자: C0 제어문자·DEL, 보이지 않는 문자(U+200B, U+2060, U+FEFF), 방향 제어(U+202A-202E, U+2066-2069),
+    // 일반 공백과 구분되지 않는 공백(U+00A0, U+3000).
+    // 예약어 '탈퇴한 사용자'는 ASCII 공백을 무시하고 막는다 (탈퇴자 행세 방지)
     function validName(v) {
       return v is string
         && v.size() >= 2
         && v.size() <= 24
         && v.trim() == v
-        && !v.matches('(?s).*[\\x{0}-\\x{1F}\\x{7F}\\x{200B}\\x{2060}\\x{FEFF}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}].*');
+        && !v.matches('(?s).*[\\x{0}-\\x{1F}\\x{7F}\\x{A0}\\x{200B}\\x{2060}\\x{3000}\\x{FEFF}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}].*')
+        && v.replace('\\s', '') != '탈퇴한사용자';
     }
 
     // 다른 문서에 복사하는 이름(authorName, applicantName, participantNames)은
@@ -86,7 +106,8 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(userKeys())
         && validName(request.resource.data.get('displayName', null))
         && request.resource.data.get('uid', userId) == userId
-        && request.resource.data.get('provider', 'email') in ['email', 'kakao'];
+        && request.resource.data.get('provider', 'email') in ['email', 'kakao']
+        && notWithdrawing();
 
       // 추가·변경은 userEditableKeys()만, 삭제는 레거시 키만 (displayName 삭제는 nameUnchangedOrValid가 막는다)
       allow update: if isUser(userId)
@@ -146,7 +167,8 @@ service cloud.firestore {
       allow create: if isUser(request.resource.data.authorId)
         && request.resource.data.status == 'open'
         && copiedNameOf(request.resource.data.get('authorName', null), request.auth.uid)
-        && schedulableNow(request.resource.data);
+        && schedulableNow(request.resource.data)
+        && notWithdrawing();
 
       allow update: if
         // 작성자: 자유롭게 수정 (작성자 변경은 불가, 작성자 이름은 바꿀 때만 현재 닉네임으로,
@@ -163,7 +185,8 @@ service cloud.firestore {
           && resource.data.status == 'open'
           && changedOnly(['applicantIds'])
           && addedTo('applicantIds') == [request.auth.uid].toSet()
-          && removedFrom('applicantIds').size() == 0)
+          && removedFrom('applicantIds').size() == 0
+          && notWithdrawing())
         // 신청자: applicantIds에서 자기 uid만 제거 (신청 취소)
         || (signedIn()
           && changedOnly(['applicantIds'])
@@ -205,7 +228,8 @@ service cloud.firestore {
         && !(request.auth.uid in postOf(request.resource.data.postId).get('applicantIds', []))
         && request.auth.uid in getAfter(
           /databases/$(database)/documents/recruitPosts/$(request.resource.data.postId)
-        ).data.get('applicantIds', []);
+        ).data.get('applicantIds', [])
+        && notWithdrawing();
 
       // 모집글 작성자: 대기 중인 신청을 수락/거절/모집 마감 처리
       allow update: if isUser(resource.data.authorId)
@@ -228,7 +252,14 @@ service cloud.firestore {
       allow read, delete: if signedIn() && resource.data.uid == request.auth.uid;
       allow create, update: if signedIn()
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().hasOnly(['uid', 'updatedAt']);
+        && request.resource.data.keys().hasOnly(['uid', 'updatedAt'])
+        && notWithdrawing();
+    }
+
+    // ===== accountDeletions =====
+    // 탈퇴 진행·완료 표시. 쓰기는 탈퇴 작업(서비스 계정)만 한다
+    match /accountDeletions/{userId} {
+      allow read: if isUser(userId);
     }
 
     // ===== notifications =====
@@ -239,13 +270,15 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.recipientId is string
         && request.resource.data.recipientId != request.auth.uid
+        && !isWithdrawnId(request.resource.data.recipientId)
         && request.resource.data.isRead == false
         && request.resource.data.keys().hasOnly([
           'recipientId', 'senderId', 'type', 'title', 'body', 'link', 'isRead', 'createdAt'])
         // 보낸 사람은 작성자 본인만 (푸시 발송이 호출자와 대조한다). 이전 버전 클라이언트는 없이 보낸다
         && request.resource.data.get('senderId', request.auth.uid) == request.auth.uid
         // 푸시는 방금 만든 알림만 보내므로 생성 시각을 클라이언트가 정하지 못하게 한다
-        && request.resource.data.createdAt == request.time;
+        && request.resource.data.createdAt == request.time
+        && notWithdrawing();
 
       allow update: if isUser(resource.data.recipientId)
         && changedOnly(['isRead']);
@@ -256,6 +289,11 @@ service cloud.firestore {
       function isParticipant() {
         return signedIn()
           && request.auth.uid in get(/databases/$(database)/documents/chatRooms/$(roomId)).data.participants;
+      }
+
+      // 참여자 중 탈퇴자가 있는지. 받을 사람이 없으므로 새 메시지를 막는다
+      function hasWithdrawn(participants) {
+        return participants.join(',').matches('(.*,)?withdrawn_.*');
       }
 
       allow read, delete: if signedIn() && request.auth.uid in resource.data.participants;
@@ -271,11 +309,19 @@ service cloud.firestore {
           && copiedNameOf(names.get(p[1], '사용자'), p[1]);
       }
 
+      // 상대의 users 문서가 있는지. 탈퇴한 사람의 열려 있던 프로필에서 채팅을 시작하면
+      // 지운 uid(카카오 회원번호)가 새 방에 다시 남으므로 막는다
+      function othersExist(p) {
+        return exists(/databases/$(database)/documents/users/$(p[0] == request.auth.uid ? p[1] : p[0]));
+      }
+
       allow create: if signedIn()
         && request.resource.data.participants is list
         && request.resource.data.participants.size() == 2
         && request.auth.uid in request.resource.data.participants
-        && participantNamesValid(request.resource.data);
+        && participantNamesValid(request.resource.data)
+        && othersExist(request.resource.data.participants)
+        && notWithdrawing();
 
       // 닉네임 변경 반영: participantNames에서 내 항목만, 내 users 문서의 현재 닉네임으로
       function changesOnlyOwnName() {
@@ -288,19 +334,25 @@ service cloud.firestore {
 
       allow update: if signedIn()
         && request.auth.uid in resource.data.participants
-        && (changedOnly(['lastMessage', 'lastMessageAt', 'leftAt']) || changesOnlyOwnName());
+        // 탈퇴자가 있는 방은 나가기(leftAt)만 된다. 메시지 없이 마지막 메시지만 바꾸지 못하게 한다
+        && ((changedOnly(['lastMessage', 'lastMessageAt', 'leftAt'])
+            && (!hasWithdrawn(resource.data.participants) || changedOnly(['leftAt'])))
+          || changesOnlyOwnName());
 
       match /messages/{messageId} {
         allow read, delete: if isParticipant();
 
         allow create: if isParticipant()
-          && request.resource.data.senderId == request.auth.uid;
+          && request.resource.data.senderId == request.auth.uid
+          && !hasWithdrawn(get(/databases/$(database)/documents/chatRooms/$(roomId)).data.participants)
+          && notWithdrawing();
 
         // 읽음 처리: readBy에 자기 uid만 추가
         allow update: if isParticipant()
           && changedOnly(['readBy'])
           && addedTo('readBy') == [request.auth.uid].toSet()
-          && removedFrom('readBy').size() == 0;
+          && removedFrom('readBy').size() == 0
+          && notWithdrawing();
       }
     }
   }

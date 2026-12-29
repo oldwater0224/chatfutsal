@@ -79,7 +79,9 @@ export type NotificationType =
   | "application_accepted"
   | "application_rejected"
   | "recruit_deleted"
-  | "recruit_closed";
+  | "recruit_closed"
+  // 경기 전 수락된 참가자가 탈퇴함. 탈퇴 작업(서버)만 만든다
+  | "participant_withdrawn";
 
 export interface Notification {
   id: string;

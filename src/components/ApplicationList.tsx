@@ -6,10 +6,12 @@ import {
   acceptApplication,
   ApplicationError,
   displayApplicationStatus,
+  isWithdrawnUid,
   rejectApplication,
+  WITHDRAWN_NAME,
 } from "../lib/services";
 import Link from "next/link";
-import { Check, X } from "lucide-react";
+import { Check, UserX, X } from "lucide-react";
 import { avatarClass, badgeClass, focusRingClass } from "./ui/styles";
 import { getInitial } from "@/src/lib/utils/getInitial";
 
@@ -67,26 +69,38 @@ export default function ApplicationList({
         const displayStatus = displayApplicationStatus(app.status, postStatus);
         const status = STATUS_STYLE[displayStatus];
         const isProcessing = processingId === app.id;
+        const isWithdrawn = isWithdrawnUid(app.applicantId);
+        const applicantName = isWithdrawn ? WITHDRAWN_NAME : app.applicantName;
 
         return (
           <li key={app.id} className="py-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3 min-w-0">
-                <Link
-                  href={`/users/${app.applicantId}`}
-                  aria-label={`${app.applicantName} 프로필`}
-                  className={`w-10 h-10 text-[15px] ${avatarClass} ${focusRingClass}`}
-                >
-                  {getInitial(app.applicantName)}
-                </Link>
+                {isWithdrawn ? (
+                  <span className={`w-10 h-10 ${avatarClass}`} aria-hidden="true">
+                    <UserX className="w-5 h-5 text-gray-400" />
+                  </span>
+                ) : (
+                  <Link
+                    href={`/users/${app.applicantId}`}
+                    aria-label={`${applicantName} 프로필`}
+                    className={`w-10 h-10 text-[15px] ${avatarClass} ${focusRingClass}`}
+                  >
+                    {getInitial(applicantName)}
+                  </Link>
+                )}
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <Link
-                      href={`/users/${app.applicantId}`}
-                      className={`text-[15px] font-medium text-gray-900 hover:underline rounded-sm ${focusRingClass}`}
-                    >
-                      {app.applicantName}
-                    </Link>
+                    {isWithdrawn ? (
+                      <span className="text-[15px] font-medium text-gray-900">{applicantName}</span>
+                    ) : (
+                      <Link
+                        href={`/users/${app.applicantId}`}
+                        className={`text-[15px] font-medium text-gray-900 hover:underline rounded-sm ${focusRingClass}`}
+                      >
+                        {applicantName}
+                      </Link>
+                    )}
                     <span className={`${badgeClass} ${status.className}`}>
                       {status.label}
                     </span>
@@ -104,7 +118,7 @@ export default function ApplicationList({
                   <button
                     onClick={() => handleAccept(app)}
                     disabled={isProcessing}
-                    aria-label={`${app.applicantName} 신청 수락`}
+                    aria-label={`${applicantName} 신청 수락`}
                     className={`w-10 h-10 flex items-center justify-center rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 cursor-pointer transition-colors ${focusRingClass}`}
                   >
                     <Check className="w-5 h-5" aria-hidden="true" />
@@ -112,7 +126,7 @@ export default function ApplicationList({
                   <button
                     onClick={() => handleReject(app)}
                     disabled={isProcessing}
-                    aria-label={`${app.applicantName} 신청 거절`}
+                    aria-label={`${applicantName} 신청 거절`}
                     className={`w-10 h-10 flex items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-50 cursor-pointer transition-colors ${focusRingClass}`}
                   >
                     <X className="w-5 h-5" aria-hidden="true" />

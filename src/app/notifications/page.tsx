@@ -14,6 +14,7 @@ import {
   UserCheck,
   UserX,
   UserPlus,
+  UserMinus,
   CheckCheck,
   CalendarX,
   Lock,
@@ -34,6 +35,7 @@ const ICON_MAP: Record<string, typeof Bell> = {
   application_rejected: UserX,
   recruit_deleted: CalendarX,
   recruit_closed: Lock,
+  participant_withdrawn: UserMinus,
 };
 
 function formatTime(date: Date): string {

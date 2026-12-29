@@ -64,6 +64,15 @@ describe('nextAcceptState', () => {
 });
 
 describe('applicantsToNotifyOnDelete', () => {
+  it('탈퇴자는 알리지 않는다 (규칙이 거부하면 글 삭제까지 실패한다)', () => {
+    expect(
+      applicantsToNotifyOnDelete([
+        { applicantId: 'withdrawn_x', status: 'accepted' },
+        { applicantId: 'bob', status: 'accepted' },
+      ]),
+    ).toEqual(['bob']);
+  });
+
   it('대기·수락 상태 신청자만 알림 대상', () => {
     expect(
       applicantsToNotifyOnDelete([

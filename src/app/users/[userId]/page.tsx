@@ -1,13 +1,16 @@
 "use client";
 
 import SubHeader from "@/src/components/SubHeader";
-import { avatarClass, primaryButtonClass, spinnerClass } from "@/src/components/ui/styles";
+import {
+  avatarClass,
+  primaryButtonClass,
+  secondaryButtonClass,
+  spinnerClass,
+} from "@/src/components/ui/styles";
 import { useAuth } from "@/src/hooks/useAuth";
-import { startChat } from "@/src/lib/services";
-import { db } from "@/src/lib/firebase";
-import { User } from "@/src/types";
-import { doc, getDoc } from "firebase/firestore";
-import { MessageCircle } from "lucide-react";
+import { useUserProfile } from "@/src/hooks/useUserProfile";
+import { startChat, WITHDRAWN_NAME } from "@/src/lib/services";
+import { MessageCircle, UserX } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -19,10 +22,12 @@ export default function UserProfilePage() {
   const targetUserId = params.userId as string;
 
   const { user: currentUser, userData, isLoading: authLoading } = useAuth();
-  // user 객체 대신 uid로 의존해 같은 사용자의 토큰 갱신에는 다시 조회하지 않는다
-  const currentUid = currentUser?.uid;
-  const [targetUser, setTargetUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // 로그인 확인 후에만 조회한다 (users 문서는 로그인 사용자만 읽을 수 있다)
+  const {
+    status,
+    user: targetUser,
+    retry,
+  } = useUserProfile(currentUser ? targetUserId : undefined);
   const [startingChat, setStartingChat] = useState(false);
 
   // 로그인하지 않은 사용자는 로그인 후 이 프로필로 돌아오도록 보낸다
@@ -30,40 +35,6 @@ export default function UserProfilePage() {
     if (authLoading || currentUser) return;
     router.replace(`/login?next=${encodeURIComponent(`/users/${targetUserId}`)}`);
   }, [authLoading, currentUser, targetUserId, router]);
-
-  // 로그인 확인 후에만 조회한다 (users 문서는 로그인 사용자만 읽을 수 있다)
-  useEffect(() => {
-    if (authLoading || !currentUid) return;
-
-    let cancelled = false;
-
-    const handleLoaded = (loaded: User | null) => {
-      if (cancelled) return;
-      setTargetUser(loaded);
-    };
-
-    const handleDone = () => {
-      if (cancelled) return;
-      setIsLoading(false);
-    };
-
-    const fetchUser = async () => {
-      try {
-        const userDoc = await getDoc(doc(db, "users", targetUserId));
-        handleLoaded(userDoc.exists() ? ({ uid: userDoc.id, ...userDoc.data() } as User) : null);
-      } catch (e) {
-        console.error("사용자 조회 에러:", e);
-        handleLoaded(null);
-      } finally {
-        handleDone();
-      }
-    };
-    fetchUser();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [targetUserId, currentUid, authLoading]);
 
   const handleStartChat = async () => {
     if (!currentUser || !targetUser) return;
@@ -83,7 +54,7 @@ export default function UserProfilePage() {
     setStartingChat(false);
   };
 
-  if (authLoading || isLoading) {
+  if (authLoading || !currentUser || status === "loading") {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className={spinnerClass} role="status" aria-label="불러오는 중" />
@@ -91,19 +62,47 @@ export default function UserProfilePage() {
     );
   }
 
-  if (!targetUser) {
+  if (status === "error") {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center text-center px-4">
-        <p className="text-[15px] font-semibold text-gray-900">사용자를 찾을 수 없어요</p>
-        <Link href="/" className={`${primaryButtonClass} mt-6 h-10 px-5 text-[15px]`}>
-          홈으로 돌아가기
-        </Link>
+        <p role="alert" className="text-[15px] font-semibold text-gray-900">
+          프로필을 불러오지 못했어요
+        </p>
+        <div className="mt-6 flex gap-2">
+          <button
+            type="button"
+            onClick={retry}
+            className={`${secondaryButtonClass} h-10 px-5 text-[15px]`}
+          >
+            다시 시도
+          </button>
+          <Link href="/" className={`${primaryButtonClass} h-10 px-5 text-[15px]`}>
+            홈으로 돌아가기
+          </Link>
+        </div>
       </div>
     );
   }
 
-  const isMe = currentUser?.uid === targetUser.uid;
-  const showChatButton = !isMe && currentUser;
+  // 탈퇴하면 users 문서가 지워지므로 문서가 없는 경우도 탈퇴한 사용자로 보여 준다
+  if (!targetUser) {
+    return (
+      <div className="min-h-screen bg-white">
+        <SubHeader title="프로필" />
+        <main className="pt-14 pb-12 max-w-2xl mx-auto px-4">
+          <section className="py-10 flex flex-col items-center text-center">
+            <div className={`w-20 h-20 ${avatarClass}`} aria-hidden="true">
+              <UserX className="w-8 h-8 text-gray-400" />
+            </div>
+            <h2 className="mt-4 text-[22px] font-semibold text-gray-900">{WITHDRAWN_NAME}</h2>
+            <p className="mt-1 text-[13px] text-gray-600">탈퇴해서 프로필을 볼 수 없어요</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  const showChatButton = currentUser.uid !== targetUser.uid;
 
   return (
     <div className="min-h-screen bg-white">

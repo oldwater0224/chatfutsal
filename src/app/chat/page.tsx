@@ -3,11 +3,12 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { MessageCircle } from "lucide-react";
+import { MessageCircle, UserX } from "lucide-react";
 import { useAuth } from "@/src/hooks/useAuth";
 import { useAppData } from "@/src/contexts/AppDataContext";
 import BottomNav from "@/src/components/BottomNav";
 import Header from "@/src/components/Header";
+import { isWithdrawnUid, WITHDRAWN_NAME } from "@/src/lib/services";
 import { getInitial } from "@/src/lib/utils/getInitial";
 import {
   avatarClass,
@@ -72,9 +73,12 @@ export default function ChatListPage() {
             <ul>
               {chatRooms.map((room) => {
                 const otherUserId = room.participants?.find((id) => id !== user?.uid);
-                const otherUserName = otherUserId
-                  ? room.participantNames?.[otherUserId] || "사용자"
-                  : "사용자";
+                const isOtherWithdrawn = isWithdrawnUid(otherUserId);
+                const otherUserName = isOtherWithdrawn
+                  ? WITHDRAWN_NAME
+                  : otherUserId
+                    ? room.participantNames?.[otherUserId] || "사용자"
+                    : "사용자";
                 const hasUnread = room.unreadCount > 0;
 
                 return (
@@ -84,7 +88,11 @@ export default function ChatListPage() {
                       className={`-mx-4 px-4 py-4 flex items-center gap-3 border-b border-gray-100 hover:bg-gray-50 transition-colors ${focusRingInsetClass}`}
                     >
                       <div className={`w-10 h-10 text-[15px] ${avatarClass}`} aria-hidden="true">
-                        {getInitial(otherUserName)}
+                        {isOtherWithdrawn ? (
+                          <UserX className="w-5 h-5 text-gray-400" />
+                        ) : (
+                          getInitial(otherUserName)
+                        )}
                       </div>
 
                       <div className="flex-1 min-w-0">

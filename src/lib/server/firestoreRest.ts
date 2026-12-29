@@ -24,7 +24,7 @@ export interface RestDocument {
 // REST Write (https://firebase.google.com/docs/firestore/reference/rest/v1/Write)
 export type RestWrite = Record<string, unknown>;
 
-const COMMIT_LIMIT = 500;
+export const COMMIT_LIMIT = 500;
 
 function baseUrl(): string {
   const emulator = process.env.FIRESTORE_EMULATOR_HOST;
@@ -57,6 +57,12 @@ export class FirestoreRequestError extends Error {
   // 쓰기 사전 조건(currentDocument)이 맞지 않음
   get isPreconditionFailure(): boolean {
     return this.body.includes("FAILED_PRECONDITION");
+  }
+
+  // 읽은 뒤 문서가 바뀌었거나(updateTime), 이미 지워졌거나(exists: true), 이미 있음(exists: false).
+  // 사전 조건의 종류에 따라 상태 코드가 다르다. ABORTED는 다른 트랜잭션과의 경합이다
+  get isWriteConflict(): boolean {
+    return /"(FAILED_PRECONDITION|NOT_FOUND|ALREADY_EXISTS|ABORTED)"/.test(this.body);
   }
 }
 
@@ -121,7 +127,7 @@ export function decodeFields(fields: Record<string, RawValue>): Record<string, F
 
 type FieldFilter = {
   field: string;
-  op: "EQUAL" | "LESS_THAN" | "GREATER_THAN_OR_EQUAL" | "LESS_THAN_OR_EQUAL";
+  op: "EQUAL" | "LESS_THAN" | "GREATER_THAN_OR_EQUAL" | "LESS_THAN_OR_EQUAL" | "ARRAY_CONTAINS";
   value: FirestoreValue;
 };
 
@@ -130,9 +136,11 @@ export interface QueryOptions {
   limit?: number;
   // 받을 필드. 빈 배열이면 문서 이름만 받는다 (삭제 대상 조회 등)
   select?: string[];
+  // 하위 컬렉션을 조회할 때 부모 문서 (예: "chatRooms/{roomId}")
+  parent?: string;
 }
 
-// 컬렉션에서 AND 조건으로 문서를 조회한다
+// 컬렉션에서 AND 조건으로 문서를 조회한다. 조건이 없으면 컬렉션 전체다
 export async function queryCollection(
   collectionId: string,
   filters: FieldFilter[],
@@ -143,13 +151,14 @@ export async function queryCollection(
   }));
   const where =
     fieldFilters.length === 1 ? fieldFilters[0] : { compositeFilter: { op: "AND", filters: fieldFilters } };
+  const parentPath = options.parent ? `/${options.parent}` : "";
 
-  const rows = await request<{ document?: { name: string; fields?: Record<string, RawValue> } }[]>(
-    `${databasePath()}/documents:runQuery`,
+  const rows = await request<{ document?: RawDocument }[]>(
+    `${databasePath()}/documents${parentPath}:runQuery`,
     {
       structuredQuery: {
         from: [{ collectionId }],
-        where,
+        ...(fieldFilters.length > 0 && { where }),
         ...(options.select && {
           select: { fields: options.select.map((fieldPath) => ({ fieldPath })) },
         }),
@@ -158,13 +167,12 @@ export async function queryCollection(
     },
   );
 
-  return rows
-    .filter((row) => row.document)
-    .map(({ document }) => ({
-      name: document!.name,
-      id: document!.name.split("/").pop()!,
-      data: decodeFields(document!.fields ?? {}),
-    }));
+  return rows.filter((row) => row.document).map((row) => toRestDocument(row.document!));
+}
+
+// 컬렉션 전체를 읽는다. 문서 수가 적은 컬렉션(accountDeletions)에만 쓴다
+export async function listCollection(collectionId: string): Promise<RestDocument[]> {
+  return queryCollection(collectionId, []);
 }
 
 type RawDocument = { name: string; fields?: Record<string, RawValue>; updateTime?: string };
@@ -185,6 +193,37 @@ export async function getDocuments(names: string[]): Promise<RestDocument[]> {
     documents: names,
   });
   return rows.filter((row) => row.found).map((row) => toRestDocument(row.found!));
+}
+
+// 쓰기 전체를 한 커밋으로 반영하고, 쓰기 순서대로 문서의 새 updateTime을 돌려준다 (삭제는 undefined)
+export async function commitAtomic(writes: RestWrite[]): Promise<(string | undefined)[]> {
+  if (writes.length > COMMIT_LIMIT) {
+    throw new Error(`한 커밋에 넣을 수 있는 쓰기는 ${COMMIT_LIMIT}개까지입니다: ${writes.length}개`);
+  }
+  if (writes.length === 0) return [];
+  const res = await request<{ writeResults?: { updateTime?: string }[] }>(
+    `${databasePath()}/documents:commit`,
+    { writes },
+  );
+  return writes.map((_, i) => res.writeResults?.[i]?.updateTime);
+}
+
+// 묶음을 커밋 사이로 나누지 않고 500개 이하로 채워 커밋한다.
+// 한 묶음이 500개를 넘으면 오류다 (어떤 순서로 나눌지는 호출부가 정한다)
+export async function commitWriteGroups(groups: RestWrite[][]): Promise<void> {
+  const tooLarge = groups.find((group) => group.length > COMMIT_LIMIT);
+  if (tooLarge) {
+    throw new Error(`쓰기 묶음이 ${COMMIT_LIMIT}개를 넘습니다: ${tooLarge.length}개`);
+  }
+  let batch: RestWrite[] = [];
+  for (const group of groups) {
+    if (batch.length + group.length > COMMIT_LIMIT) {
+      await commitAtomic(batch);
+      batch = [];
+    }
+    batch = batch.concat(group);
+  }
+  await commitAtomic(batch);
 }
 
 // 500개 단위로 나눠 커밋한다. 앞쪽 쓰기가 먼저 반영된다.

@@ -20,7 +20,7 @@ import {
   pendingApplications,
 } from "./applicationRules";
 import { BatchOp, commitInChunks } from "./batchUtils";
-import { nameForCopy } from "./userRules";
+import { isWithdrawnUid, nameForCopy } from "./userRules";
 
 // 신청·수락·거절·취소는 모두 트랜잭션으로 처리한다.
 // 모집글을 함께 읽고 쓰기 때문에 동시 요청이 겹치면 Firestore가 재시도하고,
@@ -117,16 +117,19 @@ export async function acceptApplication(
       ...(shouldClose && { status: "closed" }),
       updatedAt: serverTimestamp(),
     });
-    tx.set(
-      notiRef,
-      buildNotification(
-        appData!.applicantId,
-        "application_accepted",
-        "참가 신청이 수락되었어요",
-        appData!.postTitle,
-        `/recruit/${postId}`,
-      ),
-    );
+    // 탈퇴자에게 가는 알림은 보안 규칙이 거부해 트랜잭션 전체가 실패하므로 만들지 않는다
+    if (!isWithdrawnUid(appData!.applicantId)) {
+      tx.set(
+        notiRef,
+        buildNotification(
+          appData!.applicantId,
+          "application_accepted",
+          "참가 신청이 수락되었어요",
+          appData!.postTitle,
+          `/recruit/${postId}`,
+        ),
+      );
+    }
     return shouldClose ? appData!.postTitle : null;
   });
 
@@ -163,7 +166,10 @@ export async function closePendingApplications(
   const postRef = doc(db, "recruitPosts", postId);
   const applicantIds = pending.map((app) => app.applicantId);
 
-  const notiRefs = pending.map(() => doc(collection(db, "notifications")));
+  // 지난 경기에 낸 대기 신청은 탈퇴자 대체 ID로 남을 수 있다. 탈퇴자에게는 알리지 않는다
+  const notiTargets = pending
+    .filter((app) => !isWithdrawnUid(app.applicantId))
+    .map((app) => ({ applicantId: app.applicantId, ref: doc(collection(db, "notifications")) }));
 
   const ops: BatchOp[] = [
     (batch) =>
@@ -172,24 +178,25 @@ export async function closePendingApplications(
         ...(applicantIds.length > 0 && { applicantIds: arrayRemove(...applicantIds) }),
         updatedAt: serverTimestamp(),
       }),
-    ...pending.flatMap((app, i): BatchOp[] => [
-      (batch) => batch.update(app.ref, { status: "closed", updatedAt: serverTimestamp() }),
-      (batch) =>
-        batch.set(
-          notiRefs[i],
-          buildNotification(
-            app.applicantId,
-            "recruit_closed",
-            "모집이 마감되었어요",
-            postTitle,
-            `/recruit/${postId}`,
-          ),
+    ...pending.map((app): BatchOp => (batch) =>
+      batch.update(app.ref, { status: "closed", updatedAt: serverTimestamp() }),
+    ),
+    ...notiTargets.map(({ applicantId, ref }): BatchOp => (batch) =>
+      batch.set(
+        ref,
+        buildNotification(
+          applicantId,
+          "recruit_closed",
+          "모집이 마감되었어요",
+          postTitle,
+          `/recruit/${postId}`,
         ),
-    ]),
+      ),
+    ),
   ];
 
   await commitInChunks(ops);
-  requestPush(notiRefs.map((ref) => ref.id));
+  requestPush(notiTargets.map(({ ref }) => ref.id));
 }
 
 // 내가 작성한 모집글의 신청 목록 쿼리.
@@ -222,16 +229,18 @@ export async function rejectApplication(
     tx.update(appRef, { status: "rejected", updatedAt: serverTimestamp() });
     // 거절 시 applicantIds에서 제거 (재신청 가능)
     tx.update(postRef, { applicantIds: arrayRemove(applicantId) });
-    tx.set(
-      notiRef,
-      buildNotification(
-        applicantId,
-        "application_rejected",
-        "참가 신청이 거절되었어요",
-        appData!.postTitle,
-        `/recruit/${postId}`,
-      ),
-    );
+    if (!isWithdrawnUid(applicantId)) {
+      tx.set(
+        notiRef,
+        buildNotification(
+          applicantId,
+          "application_rejected",
+          "참가 신청이 거절되었어요",
+          appData!.postTitle,
+          `/recruit/${postId}`,
+        ),
+      );
+    }
   });
 
   requestPush([notiRef.id]);

@@ -15,7 +15,10 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import { db } from "../firebase";
+import { haveOthersLeft } from "./chatRules";
 import { nameForCopy } from "./userRules";
+
+export { isHiddenForUser } from "./chatRules";
 
 // 안 읽은 메시지를 셀 때 확인하는 최근 메시지 수 (채팅 목록 배지는 99+로 표시)
 export const UNREAD_SCAN_LIMIT = 100;
@@ -31,16 +34,6 @@ export function parseLeftAt(
     result[uid] = value?.toDate ? value.toDate() : new Date();
   });
   return result;
-}
-
-// 해당 유저 기준으로 채팅방이 숨김 상태인지 (나간 뒤 새 메시지가 없음)
-export function isHiddenForUser(
-  leftAt: Record<string, Date> | undefined,
-  lastMessageAt: Date,
-  userId: string,
-): boolean {
-  const myLeftAt = leftAt?.[userId];
-  return !!myLeftAt && lastMessageAt.getTime() <= myLeftAt.getTime();
 }
 
 // 기존 채팅방 찾기
@@ -167,7 +160,7 @@ async function deleteChatRoomCompletely(roomId: string): Promise<void> {
 // 채팅방 나가기
 // - 나간 유저의 목록에서만 숨긴다 (leftAt에 나간 시각 기록)
 // - 상대가 새 메시지를 보내면 다시 목록에 나타나며, 나간 이후 메시지만 보인다
-// - 모든 참여자가 나간 상태가 되면 채팅방과 메시지를 완전히 삭제한다
+// - 모든 참여자가 나간 상태가 되면 채팅방과 메시지를 완전히 삭제한다 (탈퇴자는 나간 것으로 본다)
 export async function leaveChatRoom(
   roomId: string,
   userId: string,
@@ -182,11 +175,7 @@ export async function leaveChatRoom(
     const leftAt = parseLeftAt(data.leftAt);
     const lastMessageAt: Date = data.lastMessageAt?.toDate?.() || new Date(0);
 
-    const othersAllLeft = participants
-      .filter((id) => id !== userId)
-      .every((id) => isHiddenForUser(leftAt, lastMessageAt, id));
-
-    if (othersAllLeft) {
+    if (haveOthersLeft({ participants, leftAt, lastMessageAt }, userId)) {
       await deleteChatRoomCompletely(roomId);
       return;
     }

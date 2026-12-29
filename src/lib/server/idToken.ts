@@ -53,9 +53,20 @@ function configuredProjectId(): string {
   }
 }
 
+export interface IdTokenClaims {
+  uid: string;
+  // 로그인 시각(초, auth_time 클레임). 없거나 숫자가 아니면 null
+  authTimeSec: number | null;
+}
+
 // 유효하면 uid, 토큰이 잘못됐으면 null.
-// 설정 오류나 인증서 조회 실패처럼 토큰을 판정할 수 없으면 IdTokenVerifierError를 던진다.
 export async function verifyIdToken(token: string): Promise<string | null> {
+  return (await verifyIdTokenClaims(token))?.uid ?? null;
+}
+
+// 유효하면 uid와 로그인 시각, 토큰이 잘못됐으면 null.
+// 설정 오류나 인증서 조회 실패처럼 토큰을 판정할 수 없으면 IdTokenVerifierError를 던진다.
+export async function verifyIdTokenClaims(token: string): Promise<IdTokenClaims | null> {
   const decoded = jwt.decode(token, { complete: true });
   const kid = decoded?.header.kid;
   if (!kid) return null;
@@ -70,7 +81,11 @@ export async function verifyIdToken(token: string): Promise<string | null> {
       audience: pid,
       issuer: `https://securetoken.google.com/${pid}`,
     }) as jwt.JwtPayload;
-    return typeof payload.sub === "string" && payload.sub ? payload.sub : null;
+    if (typeof payload.sub !== "string" || !payload.sub) return null;
+    return {
+      uid: payload.sub,
+      authTimeSec: typeof payload.auth_time === "number" ? payload.auth_time : null,
+    };
   } catch {
     return null;
   }

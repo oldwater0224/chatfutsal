@@ -8,13 +8,15 @@ import { db } from "@/src/lib/firebase";
 import { useAuth } from "@/src/hooks/useAuth";
 import { useMessages, sendMessage } from "@/src/hooks/useMessage";
 import {
+  isWithdrawnUid,
   leaveChatRoom,
   markMessagesAsRead,
   parseLeftAt,
+  WITHDRAWN_NAME,
 } from "@/src/lib/services";
 import ChatRoom from "@/src/components/ChatRoom";
 import { ChatRoom as ChatRoomType } from "@/src/types";
-import { LogOut, MoreVertical } from "lucide-react";
+import { LogOut, MoreVertical, UserX } from "lucide-react";
 import SubHeader from "@/src/components/SubHeader";
 import { getInitial } from "@/src/lib/utils/getInitial";
 import {
@@ -178,9 +180,12 @@ export default function ChatRoomPage() {
   }
 
   const otherUserId = chatRoom.participants?.find((id) => id !== user.uid);
-  const otherUserName = otherUserId
-    ? chatRoom.participantNames[otherUserId] || "사용자"
-    : "사용자";
+  const isOtherWithdrawn = isWithdrawnUid(otherUserId);
+  const otherUserName = isOtherWithdrawn
+    ? WITHDRAWN_NAME
+    : otherUserId
+      ? chatRoom.participantNames[otherUserId] || "사용자"
+      : "사용자";
 
   return (
     <div className="h-dvh flex flex-col bg-gray-50">
@@ -189,15 +194,25 @@ export default function ChatRoomPage() {
           fixed={false}
           backHref="/chat"
           title={
-            <Link
-              href={otherUserId ? `/users/${otherUserId}` : "#"}
-              className={`inline-flex items-center gap-2 max-w-full rounded-lg ${focusRingClass}`}
-            >
-              <span className={`w-8 h-8 text-[13px] ${avatarClass}`} aria-hidden="true">
-                {getInitial(otherUserName)}
+            // 탈퇴한 상대는 볼 프로필이 없으므로 링크로 만들지 않는다
+            isOtherWithdrawn ? (
+              <span className="flex items-center gap-2 max-w-full">
+                <span className={`w-8 h-8 ${avatarClass}`} aria-hidden="true">
+                  <UserX className="w-4 h-4 text-gray-400" />
+                </span>
+                <span className="truncate">{otherUserName}</span>
               </span>
-              <span className="truncate">{otherUserName}</span>
-            </Link>
+            ) : (
+              <Link
+                href={otherUserId ? `/users/${otherUserId}` : "#"}
+                className={`inline-flex items-center gap-2 max-w-full rounded-lg ${focusRingClass}`}
+              >
+                <span className={`w-8 h-8 text-[13px] ${avatarClass}`} aria-hidden="true">
+                  {getInitial(otherUserName)}
+                </span>
+                <span className="truncate">{otherUserName}</span>
+              </Link>
+            )
           }
           right={
             <div className="relative">
@@ -242,6 +257,11 @@ export default function ChatRoomPage() {
             loading={messagesLoading}
             hasMore={canLoadOlder}
             onLoadMore={loadMoreMessages}
+            inputDisabledReason={
+              isOtherWithdrawn
+                ? "탈퇴한 사용자와의 대화예요. 메시지를 보낼 수 없어요"
+                : undefined
+            }
           />
         </div>
       </div>

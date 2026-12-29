@@ -11,6 +11,8 @@ interface ChatRoomProps {
   loading?: boolean;
   hasMore?: boolean;
   onLoadMore?: () => void;
+  /** 값이 있으면 입력 폼 대신 이 문구를 보여 준다 (상대가 탈퇴한 경우 등) */
+  inputDisabledReason?: string;
 }
 
 export default function ChatRoom({
@@ -20,6 +22,7 @@ export default function ChatRoom({
   loading,
   hasMore,
   onLoadMore,
+  inputDisabledReason,
 }: ChatRoomProps) {
   const [inputText, setInputText] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -69,7 +72,9 @@ export default function ChatRoom({
         )}
         {messages.length === 0 ? (
           <div className="h-full flex items-center justify-center">
-            <p className="text-[13px] text-gray-500">대화를 시작해 보세요</p>
+            <p className="text-[13px] text-gray-500">
+              {inputDisabledReason ? '표시할 메시지가 없어요' : '대화를 시작해 보세요'}
+            </p>
           </div>
         ) : (
           messages.map((message) => {
@@ -117,26 +122,32 @@ export default function ChatRoom({
       </div>
 
       {/* 입력창 */}
-      <form
-        onSubmit={handleSubmit}
-        className="p-3 bg-white border-t border-gray-100 flex gap-2"
-      >
-        <input
-          type="text"
-          value={inputText}
-          onChange={(e) => setInputText(e.target.value)}
-          placeholder="메시지 입력"
-          aria-label="메시지"
-          className={`${searchInputClass} flex-1 h-12 px-4`}
-        />
-        <button
-          type="submit"
-          disabled={!inputText.trim()}
-          className={`${primaryButtonClass} h-12 px-5 text-[15px]`}
+      {inputDisabledReason ? (
+        <p className="p-3 bg-white border-t border-gray-100 text-center text-[13px] text-gray-500 break-keep">
+          {inputDisabledReason}
+        </p>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          className="p-3 bg-white border-t border-gray-100 flex gap-2"
         >
-          전송
-        </button>
-      </form>
+          <input
+            type="text"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            placeholder="메시지 입력"
+            aria-label="메시지"
+            className={`${searchInputClass} flex-1 h-12 px-4`}
+          />
+          <button
+            type="submit"
+            disabled={!inputText.trim()}
+            className={`${primaryButtonClass} h-12 px-5 text-[15px]`}
+          >
+            전송
+          </button>
+        </form>
+      )}
     </div>
   );
 }

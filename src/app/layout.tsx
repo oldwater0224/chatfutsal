@@ -3,6 +3,7 @@ import "./globals.css";
 import { Metadata } from "next";
 import { Noto_Sans_KR } from "next/font/google";
 import ErrorBoundary from "../components/ErrorBoundary";
+import WithdrawalGate from "../components/WithdrawalGate";
 import { AppDataProvider } from "../contexts/AppDataContext";
 
 const DESCRIPTION = "풋살 용병 모집, 참가 신청, 1:1 채팅";
@@ -41,7 +42,10 @@ export default function RootLayout({
             strategy="beforeInteractive"
           />
 
-          <AppDataProvider>{children}</AppDataProvider>
+          <AppDataProvider>
+            <WithdrawalGate />
+            {children}
+          </AppDataProvider>
         </ErrorBoundary>
       </body>
     </html>

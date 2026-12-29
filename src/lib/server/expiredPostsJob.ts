@@ -12,6 +12,7 @@ import {
   planCleanup,
   PostCleanupPlan,
 } from "./expiredPosts";
+import { isWithdrawnUid } from "../services/userRules";
 import { sendPushForNotifications } from "./pushJob";
 
 // 하루 한 번 실행이 누락돼도 따라잡도록 최근 며칠치 경기를 다시 확인한다
@@ -44,8 +45,8 @@ export function buildCleanupWrites(plan: PostCleanupPlan): RestWrite[] {
     currentDocument: { exists: true },
   };
 
-  const appWrites = plan.pending.flatMap((app): RestWrite[] => [
-    {
+  const appWrites = plan.pending.map(
+    (app): RestWrite => ({
       update: {
         name: documentPath("applications", app.id),
         fields: { status: { stringValue: "closed" } },
@@ -53,25 +54,31 @@ export function buildCleanupWrites(plan: PostCleanupPlan): RestWrite[] {
       updateMask: { fieldPaths: ["status"] },
       updateTransforms: [serverTime("updatedAt")],
       currentDocument: { exists: true },
-    },
-    {
-      update: {
-        name: documentPath("notifications", autoId()),
-        fields: {
-          recipientId: { stringValue: app.applicantId },
-          type: { stringValue: "recruit_closed" },
-          title: { stringValue: "모집이 마감되었어요" },
-          body: { stringValue: plan.postTitle },
-          link: { stringValue: `/recruit/${plan.postId}` },
-          isRead: { booleanValue: false },
-        },
-      },
-      updateTransforms: [serverTime("createdAt")],
-      currentDocument: { exists: false },
-    },
-  ]);
+    }),
+  );
 
-  return [postWrite, ...appWrites];
+  // 탈퇴자 대체 ID로 남은 신청은 받을 사람이 없으므로 알리지 않는다
+  const notificationWrites = plan.pending
+    .filter((app) => !isWithdrawnUid(app.applicantId))
+    .map(
+      (app): RestWrite => ({
+        update: {
+          name: documentPath("notifications", autoId()),
+          fields: {
+            recipientId: { stringValue: app.applicantId },
+            type: { stringValue: "recruit_closed" },
+            title: { stringValue: "모집이 마감되었어요" },
+            body: { stringValue: plan.postTitle },
+            link: { stringValue: `/recruit/${plan.postId}` },
+            isRead: { booleanValue: false },
+          },
+        },
+        updateTransforms: [serverTime("createdAt")],
+        currentDocument: { exists: false },
+      }),
+    );
+
+  return [postWrite, ...appWrites, ...notificationWrites];
 }
 
 // 커밋한 쓰기 중 새로 만든 알림 문서의 ID

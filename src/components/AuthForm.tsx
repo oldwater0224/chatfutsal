@@ -11,7 +11,9 @@ import { fieldInputClass, fieldLabelClass, focusRingClass, primaryButtonClass } 
 // 카카오 로그인은 외부로 나갔다 돌아오므로, 돌아갈 경로를 콜백 페이지가 읽도록 잠시 보관한다
 export const LOGIN_NEXT_STORAGE_KEY = "chatfutsal:loginNext";
 
-const KAKAO_AUTH_URL = `https://kauth.kakao.com/oauth/authorize?client_id=${process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY}&redirect_uri=${process.env.NEXT_PUBLIC_KAKAO_REDIRECT_URI}&response_type=code`;
+export const KAKAO_AUTH_URL = `https://kauth.kakao.com/oauth/authorize?client_id=${process.env.NEXT_PUBLIC_KAKAO_REST_API_KEY}&redirect_uri=${process.env.NEXT_PUBLIC_KAKAO_REDIRECT_URI}&response_type=code`;
+/** 탈퇴 본인 확인용. 카카오 세션이 살아 있어도 로그인 화면을 다시 거치게 한다 (docs/features/회원탈퇴.md 6-3) */
+export const KAKAO_REAUTH_URL = `${KAKAO_AUTH_URL}&prompt=login`;
 
 type Props = AuthFormProps & {
   /** 로그인·가입 후 돌아갈 경로 (?next= 값). 검증은 사용하는 쪽에서 resolveNextPath로 한다 */

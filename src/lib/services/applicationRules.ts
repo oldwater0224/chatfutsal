@@ -3,6 +3,7 @@
 
 import { Application, RecruitPost } from "../../types";
 import { isPostExpired } from "../utils/dateUtils";
+import { isWithdrawnUid } from "./userRules";
 
 type PostState = Pick<RecruitPost, "status" | "needCount"> &
   Partial<Pick<RecruitPost, "acceptedCount" | "applicantIds">>;
@@ -26,13 +27,15 @@ export function assertPending(app: Pick<Application, "status"> | undefined): voi
   if (app.status !== "pending") throw new ApplicationError("이미 처리된 신청이에요");
 }
 
-// 모집글 삭제 시 취소 알림을 받을 신청자 (대기·수락 상태, 중복 제거)
+// 모집글 삭제 시 취소 알림을 받을 신청자 (대기·수락 상태, 중복 제거).
+// 탈퇴자에게 가는 알림은 보안 규칙이 거부해 같은 배치의 글 삭제까지 막으므로 뺀다
 export function applicantsToNotifyOnDelete(
   apps: Pick<Application, "applicantId" | "status">[],
 ): string[] {
   const ids = apps
     .filter((app) => app.status === "pending" || app.status === "accepted")
-    .map((app) => app.applicantId);
+    .map((app) => app.applicantId)
+    .filter((id) => !isWithdrawnUid(id));
   return [...new Set(ids)];
 }
 

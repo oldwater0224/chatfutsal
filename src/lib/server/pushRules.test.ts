@@ -61,6 +61,10 @@ describe('parseNotificationIds', () => {
 });
 
 describe('clientPushTitle', () => {
+  it('participant_withdrawn은 서버만 만들므로 클라이언트 요청으로는 보내지 않는다', () => {
+    expect(clientPushTitle('participant_withdrawn', '풋살러')).toBeNull();
+  });
+
   it('알림 종류와 보낸 사람 닉네임으로 제목을 만든다', () => {
     expect(clientPushTitle('new_message', 'Alice')).toBe('Alice님의 새 메시지');
     expect(clientPushTitle('application_accepted', 'Alice')).toBe('Alice님이 참가 신청을 수락했어요');

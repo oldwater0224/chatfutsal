@@ -12,6 +12,8 @@ import {
   ApplicationError,
   closePendingApplications,
   hasUnclearedPendingApplications,
+  isWithdrawnUid,
+  WITHDRAWN_NAME,
 } from "@/src/lib/services";
 import { db } from "@/src/lib/firebase";
 import { LEVEL_COLORS, LEVEL_LABELS, RecruitPost } from "@/src/types";
@@ -37,6 +39,7 @@ import {
   PencilLine,
   Trash2,
   Users,
+  UserX,
   type LucideIcon,
 } from "lucide-react";
 import SubHeader from "@/src/components/SubHeader";
@@ -261,7 +264,8 @@ export default function RecruitDetailPage() {
   const isClosed = post.status === "closed";
   const accepted = post.acceptedCount || 0;
   const remaining = Math.max(post.needCount - accepted, 0);
-  const showActionBar = user && !isAuthor && !isClosed;
+  const isAuthorWithdrawn = isWithdrawnUid(post.authorId);
+  const showActionBar = user && !isAuthor && !isClosed && !isAuthorWithdrawn;
 
   return (
     <div className="min-h-screen bg-white">
@@ -345,15 +349,24 @@ export default function RecruitDetailPage() {
             </span>
           </div>
           <h2 className="mt-4 text-[22px] font-semibold text-gray-900 leading-snug">{post.title}</h2>
-          <Link
-            href={`/users/${post.authorId}`}
-            className={`mt-4 inline-flex items-center gap-2 rounded-lg text-[13px] text-gray-600 hover:text-gray-900 transition-colors ${focusRingClass}`}
-          >
-            <span className={`w-6 h-6 text-xs ${avatarClass}`} aria-hidden="true">
-              {getInitial(post.authorName)}
-            </span>
-            {post.authorName}
-          </Link>
+          {isAuthorWithdrawn ? (
+            <p className="mt-4 flex items-center gap-2 text-[13px] text-gray-600">
+              <span className={`w-6 h-6 ${avatarClass}`} aria-hidden="true">
+                <UserX className="w-3.5 h-3.5 text-gray-400" />
+              </span>
+              {WITHDRAWN_NAME}
+            </p>
+          ) : (
+            <Link
+              href={`/users/${post.authorId}`}
+              className={`mt-4 inline-flex items-center gap-2 rounded-lg text-[13px] text-gray-600 hover:text-gray-900 transition-colors ${focusRingClass}`}
+            >
+              <span className={`w-6 h-6 text-xs ${avatarClass}`} aria-hidden="true">
+                {getInitial(post.authorName)}
+              </span>
+              {post.authorName}
+            </Link>
+          )}
         </section>
 
         <div className="-mx-4 h-2 bg-gray-50" />

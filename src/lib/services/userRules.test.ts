@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  isReservedDisplayName,
+  isWithdrawnUid,
   DEFAULT_COPIED_NAME,
   isValidDisplayName,
   nameForCopy,
@@ -102,5 +104,33 @@ describe('nameForCopy', () => {
     expect(nameForCopy('가'.repeat(30))).toBe('가'.repeat(30));
     expect(nameForCopy('')).toBe(DEFAULT_COPIED_NAME);
     expect(nameForCopy(undefined)).toBe('사용자');
+  });
+});
+
+describe('isWithdrawnUid', () => {
+  it('대체 ID 접두사만 탈퇴자로 본다', () => {
+    expect(isWithdrawnUid('withdrawn_abc')).toBe(true);
+    for (const uid of ['kakao_1', 'xwithdrawn_abc', '', null, undefined]) expect(isWithdrawnUid(uid)).toBe(false);
+  });
+});
+
+describe('예약어 "탈퇴한 사용자"', () => {
+  it.each(['탈퇴한 사용자', '탈퇴한사용자', '탈퇴한  사용자', ' 탈퇴한 사용자 '])('%j는 쓸 수 없다', (name) => {
+    expect(isReservedDisplayName(name)).toBe(true);
+    expect(validateDisplayName(name)).toEqual({ ok: false, reason: 'invalid', message: '쓸 수 없는 닉네임이에요' });
+    expect(isValidDisplayName(name)).toBe(false);
+    expect(toInitialDisplayName(name)).toBe('카카오 사용자');
+  });
+
+  it('비슷하지만 다른 이름은 막지 않는다', () => {
+    expect(validateDisplayName('탈퇴한 사용자2').ok).toBe(true);
+    expect(validateDisplayName('사용자').ok).toBe(true);
+  });
+
+  it.each([0x00a0, 0x3000])('일반 공백처럼 보이는 U+%s은 금지 문자다', (code) => {
+    const name = `탈퇴한${ch(code)}사용자`;
+    expect(validateDisplayName(name)).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(isValidDisplayName(name)).toBe(false);
+    expect(toInitialDisplayName(name)).toBe('카카오 사용자');
   });
 });

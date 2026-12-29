@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 export const SCOPES = {
   datastore: "https://www.googleapis.com/auth/datastore",
   messaging: "https://www.googleapis.com/auth/firebase.messaging",
+  identitytoolkit: "https://www.googleapis.com/auth/identitytoolkit",
 } as const;
 
 const cachedTokens = new Map<string, { value: string; expiresAt: number }>();

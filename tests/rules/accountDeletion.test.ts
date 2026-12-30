@@ -1,6 +1,6 @@
 // 회원 탈퇴 관련 보안 규칙 (docs/features/회원탈퇴.md 10장, 13-3)
 import { readFileSync } from 'fs';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   assertFails,
   assertSucceeds,
@@ -23,6 +23,15 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
+import { isValidDisplayName } from '../../src/lib/services/userRules';
+import {
+  ALLOWED_NAMES,
+  codeName,
+  DECOMPOSED_RESERVED,
+  IGNORED_CODES,
+  MIXED_RESERVED,
+  reservedWith,
+} from '../fixtures/displayNameCases';
 
 let env: RulesTestEnvironment;
 
@@ -320,5 +329,32 @@ describe('닉네임 예약어', () => {
   it('비슷하지만 다른 이름은 쓸 수 있다', async () => {
     await assertSucceeds(create('탈퇴한 사용자2'));
     await assertSucceeds(rename('사용자'));
+  });
+
+  // 아래 목록은 userRules.test.ts와 같은 입력이다. 클라이언트 판정(isValidDisplayName)과 규칙이 같아야 한다
+  const expectRejected = async (name: string) => {
+    expect(isValidDisplayName(name)).toBe(false);
+    await assertFails(create(name));
+    await assertFails(rename(name));
+  };
+
+  it.each(IGNORED_CODES.map((code) => [codeName(code), code] as const))('%s을 끼워도 쓸 수 없다', async (_, code) => {
+    for (const name of reservedWith(code)) await expectRejected(name);
+  });
+
+  it('자모로 풀어 쓰거나 보이지 않는 문자와 섞어도 쓸 수 없다', async () => {
+    for (const name of [...DECOMPOSED_RESERVED, ...MIXED_RESERVED]) await expectRejected(name);
+  });
+
+  it.each(ALLOWED_NAMES)('%j는 그대로 쓸 수 있다', async (name) => {
+    expect(isValidDisplayName(name)).toBe(true);
+    await assertSucceeds(create(name));
+    await assertSucceeds(rename(name));
+  });
+
+  it('이미 저장된 닉네임은 같은 값으로 다시 쓸 수 있다', async () => {
+    const name = reservedWith(0x3164)[0];
+    await seed(`users/${OTHER}`, { uid: OTHER, displayName: name, provider: 'email' });
+    await assertSucceeds(rename(name));
   });
 });

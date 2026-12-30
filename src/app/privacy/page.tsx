@@ -111,7 +111,8 @@ const OUTSOURCING: { name: string; tasks: ReactNode }[] = [
 const OVERSEAS_COMMON = {
   when: "서비스 이용 시 네트워크를 통해 전송",
   purpose: "7. 개인정보 처리의 위탁에 적힌 위탁 업무",
-  period: "회원 탈퇴 또는 위탁 계약 종료 시까지",
+  period:
+    "회원 탈퇴 또는 위탁 계약 종료 시까지. 다만 탈퇴 후에도 보관하거나 남기는 정보가 있으며, 이 정보는 4. 개인정보의 처리 및 보유 기간에 적힌 내용에 따릅니다.",
 };
 
 const REMEDY: { name: string; phone: string; site: string }[] = [

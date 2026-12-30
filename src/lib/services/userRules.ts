@@ -17,12 +17,26 @@ export function isWithdrawnUid(uid: string | null | undefined): boolean {
   return typeof uid === "string" && uid.startsWith(WITHDRAWN_UID_PREFIX);
 }
 
+// 예약어와 비교할 때만 지우는 문자: 공백과 화면에 보이지 않는 문자 (저장값은 바꾸지 않는다).
+// 유니코드의 White_Space, Default_Ignorable_Code_Point, 제어문자(Cc) 전부에
+// 빈칸으로 그려지는 U+2800(점자 빈칸), U+FFF9-FFFC(주석·개체 표시), U+1D159(빈 음표 머리)를 더했다.
+// 보안 규칙(firestore.rules의 isReservedName)과 같은 목록이어야 한다 (userRules.test.ts가 비교한다).
+const IGNORED_IN_RESERVED_CHECK = new RegExp(
+  "[" +
+    "\\u{0}-\\u{20}\\u{7F}-\\u{A0}\\u{AD}\\u{34F}\\u{61C}\\u{115F}-\\u{1160}\\u{1680}\\u{17B4}-\\u{17B5}\\u{180B}-\\u{180F}" +
+    "\\u{2000}-\\u{200F}\\u{2028}-\\u{202F}\\u{205F}-\\u{206F}\\u{2800}\\u{3000}\\u{3164}" +
+    "\\u{FE00}-\\u{FE0F}\\u{FEFF}\\u{FFA0}\\u{FFF0}-\\u{FFFC}" +
+    "\\u{1BCA0}-\\u{1BCA3}\\u{1D159}\\u{1D173}-\\u{1D17A}\\u{E0000}-\\u{E0FFF}" +
+    "]",
+  "gu",
+);
+
 /**
- * 탈퇴자 행세를 막는 예약어("탈퇴한 사용자", 공백 무시)인지.
- * 보안 규칙(RE2)의 \s는 ASCII 공백만 뜻하므로 JS의 \s 대신 같은 문자만 지운다.
+ * 탈퇴자 행세를 막는 예약어("탈퇴한 사용자")인지.
+ * 공백·보이지 않는 문자를 지우고, 자모로 풀어 쓴 한글(NFD)은 합쳐서 비교한다.
  */
 export function isReservedDisplayName(value: string): boolean {
-  return value.replace(/[\t\n\f\r ]/g, "") === "탈퇴한사용자";
+  return value.replace(IGNORED_IN_RESERVED_CHECK, "").normalize("NFC") === "탈퇴한사용자";
 }
 
 // 제어문자(C0, DEL), 보이지 않는 문자(U+200B, U+2060, U+FEFF), 방향 제어 문자(U+202A-202E, U+2066-2069),

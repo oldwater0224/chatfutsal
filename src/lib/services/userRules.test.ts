@@ -1,4 +1,13 @@
+import { readFileSync } from 'fs';
 import { describe, it, expect } from 'vitest';
+import {
+  ALLOWED_NAMES,
+  codeName,
+  DECOMPOSED_RESERVED,
+  IGNORED_CODES,
+  MIXED_RESERVED,
+  reservedWith,
+} from '../../../tests/fixtures/displayNameCases';
 import {
   isReservedDisplayName,
   isWithdrawnUid,
@@ -132,5 +141,49 @@ describe('예약어 "탈퇴한 사용자"', () => {
     expect(validateDisplayName(name)).toMatchObject({ ok: false, reason: 'invalid' });
     expect(isValidDisplayName(name)).toBe(false);
     expect(toInitialDisplayName(name)).toBe('카카오 사용자');
+  });
+
+  it.each(IGNORED_CODES.map((code) => [codeName(code), code] as const))('%s을 끼워도 쓸 수 없다', (_, code) => {
+    for (const name of reservedWith(code)) {
+      expect(isReservedDisplayName(name)).toBe(true);
+      expect(validateDisplayName(name).ok).toBe(false);
+      expect(isValidDisplayName(name)).toBe(false);
+      expect(toInitialDisplayName(name)).toBe('카카오 사용자');
+    }
+  });
+
+  it('자모로 풀어 쓰거나 보이지 않는 문자와 섞어도 쓸 수 없다', () => {
+    expect(DECOMPOSED_RESERVED).toHaveLength(216);
+    expect(DECOMPOSED_RESERVED).toContain('탈퇴한사용자'.normalize('NFD'));
+    for (const name of [...DECOMPOSED_RESERVED, ...MIXED_RESERVED]) {
+      expect(isReservedDisplayName(name)).toBe(true);
+      expect(isValidDisplayName(name)).toBe(false);
+    }
+  });
+
+  it.each(ALLOWED_NAMES)('%j는 그대로 쓸 수 있다', (name) => {
+    expect(validateDisplayName(name)).toEqual({ ok: true, value: name });
+    expect(isValidDisplayName(name)).toBe(true);
+    expect(toInitialDisplayName(name)).toBe(name);
+  });
+
+  it('지우는 문자 목록이 보안 규칙과 같고, 유니코드의 공백·보이지 않는 문자·제어문자를 모두 포함한다', () => {
+    const rules = readFileSync('firestore.rules', 'utf8');
+    const source = /function isReservedName\(v\) \{\s*return v\.replace\('(\[[^\]]+\])', ''\)/.exec(rules)?.[1];
+    expect(source).toBeDefined();
+    const inRules = new RegExp(`^${source!.replaceAll('\\\\x{', '\\u{')}$`, 'u');
+    const invisible = /^[\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cc}]$/u;
+
+    const mismatched: string[] = [];
+    const missing: string[] = [];
+    for (let code = 0; code <= 0x10ffff; code++) {
+      if (code >= 0xd800 && code <= 0xdfff) continue; // 짝 없는 서로게이트
+      const c = String.fromCodePoint(code);
+      const ignored = isReservedDisplayName(`탈퇴한${c}사용자`);
+      if (ignored !== inRules.test(c)) mismatched.push(codeName(code));
+      if (!ignored && invisible.test(c)) missing.push(codeName(code));
+    }
+    expect(mismatched).toEqual([]);
+    expect(missing).toEqual([]);
   });
 });
